@@ -266,33 +266,48 @@ Recheck the original bounty after cloning and periodically while working. Stop o
 
 In **My Work**, expand **Coding agent prompt**.
 
-When OpenAI prompt generation is enabled, selecting **Start work & generate prompt** sends the bounty metadata and description to the configured OpenAI model through the Responses API. API usage may incur charges. The request is configured with `store: false`, but you should still avoid importing private or sensitive bounty content.
+When Codex prompt generation is enabled, selecting **Start work & generate prompt** sends the bounty metadata and description to `codex exec`. The CLI reuses your Codex sign-in, so a ChatGPT plan that includes Codex can be used without an OpenAI API key. The invocation is ephemeral and read-only, runs in an empty temporary directory, ignores repository rules and user configuration, and cannot modify the bounty repository. You should still avoid importing private or sensitive bounty content.
 
-Configure it in `.env` for Docker:
+Configure the provider in `.env` for Docker:
 
 ```dotenv
-OPENAI_ENABLED=true
-OPENAI_API_KEY=YOUR_API_KEY
-OPENAI_MODEL=gpt-6-astra
-OPENAI_MAX_OUTPUT_TOKENS=3500
+AI_PROMPT_ENABLED=true
+AI_PROMPT_PROVIDER=CodexCli
+AI_PROMPT_MODEL=
+AI_PROMPT_TIMEOUT_SECONDS=180
 ```
 
-Restart the containers after changing configuration:
+Build the container, then sign the container's Codex CLI into your ChatGPT account once:
 
 ```bash
 docker compose up -d --build
+docker compose run --rm --entrypoint codex api login --device-auth
+docker compose run --rm --entrypoint codex api login status
 ```
 
-Open **System** and confirm **AI prompt** shows `READY`. `DISABLED` means AI generation is off. `MISCONFIGURED` means it is enabled without an API key. Never commit the `.env` file or expose the API key in frontend code.
+Follow the device-login URL and one-time code printed in the terminal. The credential is stored in the Docker-managed `bountyforge-codex-auth` volume, not in the image or repository. Treat that volume as sensitive. Do not publish it, back it up to an untrusted location, or use this setup on a public/shared server.
 
-For development without Docker, use environment variables or .NET user-secrets:
+Open **System** and confirm **AI prompt** shows `READY` with provider `CodexCli`. `DISABLED` means AI generation is off. `MISCONFIGURED` means the selected executable/provider configuration is unavailable. A stale or missing login is reported as a visible fallback when generation is attempted.
+
+For development without Docker, first confirm your existing CLI login:
+
+```bash
+codex login status
+command -v codex
+```
+
+Then configure BountyForge with .NET user-secrets. Replace the executable path with the result of `command -v codex`:
 
 ```bash
 dotnet user-secrets init --project src/BountyForge.Api
-dotnet user-secrets set "OpenAI:Enabled" "true" --project src/BountyForge.Api
-dotnet user-secrets set "OpenAI:ApiKey" "YOUR_API_KEY" --project src/BountyForge.Api
-dotnet user-secrets set "OpenAI:Model" "gpt-6-astra" --project src/BountyForge.Api
+dotnet user-secrets set "AiPrompt:Enabled" "true" --project src/BountyForge.Api
+dotnet user-secrets set "AiPrompt:Provider" "CodexCli" --project src/BountyForge.Api
+dotnet user-secrets set "AiPrompt:CodexExecutable" "/absolute/path/to/codex" --project src/BountyForge.Api
 ```
+
+Leave `AI_PROMPT_MODEL` empty to use the model selected by your Codex account and CLI defaults. Set it only when your subscription has access to the named model.
+
+To use direct API billing instead, set `AI_PROMPT_PROVIDER=OpenAI`, `AI_PROMPT_MODEL`, and `OPENAI_API_KEY`. Never commit `.env`, Codex credentials, or an API key.
 
 The AI-generated prompt contains:
 

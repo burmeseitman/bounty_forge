@@ -12,12 +12,17 @@ services:
       ConnectionStrings__BountyForge: Data Source=/data/bountyforge.db
       BountyForge__ScanIntervalMinutes: ${SCAN_INTERVAL_MINUTES:-60}
       GitHub__Token: ${GITHUB_TOKEN:-}
-      OpenAI__Enabled: ${OPENAI_ENABLED:-false}
-      OpenAI__ApiKey: ${OPENAI_API_KEY:-}
-      OpenAI__Model: ${OPENAI_MODEL:-gpt-6-astra}
-      OpenAI__MaxOutputTokens: ${OPENAI_MAX_OUTPUT_TOKENS:-3500}
+      AiPrompt__Enabled: ${AI_PROMPT_ENABLED:-false}
+      AiPrompt__Provider: ${AI_PROMPT_PROVIDER:-CodexCli}
+      AiPrompt__Model: ${AI_PROMPT_MODEL:-}
+      AiPrompt__OpenAiApiKey: ${OPENAI_API_KEY:-}
+      AiPrompt__MaxOutputTokens: ${AI_PROMPT_MAX_OUTPUT_TOKENS:-3500}
+      AiPrompt__CodexExecutable: ${CODEX_EXECUTABLE:-codex}
+      AiPrompt__TimeoutSeconds: ${AI_PROMPT_TIMEOUT_SECONDS:-180}
+      CODEX_HOME: /home/app/.codex
     volumes:
       - bountyforge-data:/data
+      - bountyforge-codex-auth:/home/app/.codex
     expose:
       - "8080"
     healthcheck:
@@ -56,6 +61,8 @@ services:
 volumes:
   bountyforge-data:
     name: bountyforge-data
+  bountyforge-codex-auth:
+    name: bountyforge-codex-auth
 
 networks:
   bountyforge:

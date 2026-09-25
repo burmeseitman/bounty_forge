@@ -83,7 +83,7 @@ docker compose down
 
 SQLite data is stored in the named `bountyforge-data` volume and survives ordinary container recreation. `docker compose down -v` deletes that volume and all Docker-stored BountyForge data, so use it only when a full reset is intended.
 
-Set `GITHUB_TOKEN` only in the local `.env` file if a higher GitHub API rate limit is needed. To generate AI-assisted coding-agent prompts, set `OPENAI_ENABLED=true`, `OPENAI_API_KEY`, and an available `OPENAI_MODEL`. API usage may incur charges. The API is not published directly to the host; browser traffic goes through Nginx on `BOUNTYFORGE_PORT`.
+Set `GITHUB_TOKEN` only in the local `.env` file if a higher GitHub API rate limit is needed. AI-assisted prompts default to the Codex CLI provider, which can reuse a ChatGPT-authenticated Codex subscription and does not require an OpenAI API key. The Docker container keeps its Codex login in the separate `bountyforge-codex-auth` volume. See the user guide for the one-time sign-in command. The API is not published directly to the host; browser traffic goes through Nginx on `BOUNTYFORGE_PORT`.
 
 Build and test:
 
@@ -146,7 +146,7 @@ The likelihood is not presented as an objective fact. It depends on fit, risk, c
 
 ## AI work assistant and security
 
-When configured, BountyForge uses the OpenAI Responses API to turn verified bounty metadata into a more actionable coding-agent task brief. The request uses `store: false`; the selected model, token limit, and enablement are controlled by environment variables. If AI generation is disabled, misconfigured, unavailable, or returns no usable text, the saved prompt visibly identifies that a deterministic fallback was used.
+When configured, BountyForge invokes `codex exec` in ephemeral, read-only, non-interactive mode to turn verified bounty metadata into a more actionable coding-agent task brief. Codex CLI can reuse the user's ChatGPT subscription login. The CLI runs in an empty temporary directory, ignores project rules and user configuration, cannot edit files, and receives bounty data over standard input. An OpenAI API-key provider remains available as an alternative. If AI generation is disabled, misconfigured, unavailable, or returns no usable text, the saved prompt visibly identifies that a deterministic fallback was used.
 
 The AI-generated brief separates observed requirements from unknown repository details, requires repository inspection/build/tests/security review, and retains the human approval boundary. It does not inspect or clone the repository, so its repository-specific assumptions must still be verified by the coding agent after the repository is opened.
 

@@ -17,7 +17,7 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
 });
 builder.Services.Configure<BountyForgeOptions>(builder.Configuration.GetSection("BountyForge"));
-builder.Services.Configure<OpenAiPromptOptions>(builder.Configuration.GetSection("OpenAI"));
+builder.Services.Configure<AiPromptOptions>(builder.Configuration.GetSection("AiPrompt"));
 var connectionString = builder.Configuration.GetConnectionString("BountyForge") ?? "Data Source=bountyforge.db";
 builder.Services.AddDbContext<BountyForgeDbContext>(o => o.UseSqlite(connectionString));
 builder.Services.AddScoped<IOpportunityStore, OpportunityStore>();
@@ -31,6 +31,8 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddSingleton<ManualOpportunityNormalizer>();
 builder.Services.AddSingleton<DuplicateDetector>();
 builder.Services.AddSingleton<CodingAgentPromptGenerator>();
+builder.Services.AddSingleton<ICodexCliPromptRunner>(sp => new CodexCliPromptRunner(
+    sp.GetRequiredService<IOptions<AiPromptOptions>>().Value));
 builder.Services.AddHttpClient("OpenAI", client =>
 {
     client.BaseAddress = new Uri("https://api.openai.com/v1/");
@@ -38,7 +40,8 @@ builder.Services.AddHttpClient("OpenAI", client =>
 });
 builder.Services.AddScoped(sp => new AiCodingAgentPromptGenerator(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient("OpenAI"),
-    sp.GetRequiredService<IOptions<OpenAiPromptOptions>>().Value,
+    sp.GetRequiredService<IOptions<AiPromptOptions>>().Value,
+    sp.GetRequiredService<ICodexCliPromptRunner>(),
     sp.GetRequiredService<CodingAgentPromptGenerator>()));
 builder.Services.AddScoped<DiscoveryRunner>();
 builder.Services.AddTransient<SafeRetryHandler>();
@@ -191,19 +194,33 @@ api.MapPut("/settings/skills", async (List<SkillUpdate> updates, BountyForgeDbCo
     await db.SaveChangesAsync(ct);
     return Results.NoContent();
 });
-api.MapGet("/system", async (BountyForgeDbContext db, IOptions<OpenAiPromptOptions> aiOptions, CancellationToken ct) => new
+api.MapGet("/system", async (BountyForgeDbContext db, IOptions<AiPromptOptions> aiOptions, ICodexCliPromptRunner codexCli, CancellationToken ct) => new
 {
     api = "ONLINE", database = await db.Database.CanConnectAsync(ct) ? "ONLINE" : "OFFLINE", signalR = "ONLINE",
     aiPrompt = new
     {
-        status = !aiOptions.Value.Enabled ? "DISABLED" : string.IsNullOrWhiteSpace(aiOptions.Value.ApiKey) ? "MISCONFIGURED" : "READY",
-        model = aiOptions.Value.Model
+        status = GetAiPromptStatus(aiOptions.Value, codexCli),
+        provider = aiOptions.Value.Provider,
+        model = string.IsNullOrWhiteSpace(aiOptions.Value.Model) ? "Account default" : aiOptions.Value.Model
     },
     providers = await db.ProviderStates.AsNoTracking().ToListAsync(ct),
     recentEvents = (await db.AgentEvents.AsNoTracking().ToListAsync(ct)).OrderByDescending(x => x.CreatedAtUtc).Take(20)
 });
 
 app.Run();
+
+static string GetAiPromptStatus(AiPromptOptions options, ICodexCliPromptRunner codexCli)
+{
+    if (!options.Enabled) return "DISABLED";
+    if (string.Equals(options.Provider, "CodexCli", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(options.Provider, "codex-cli", StringComparison.OrdinalIgnoreCase))
+        return codexCli.IsAvailable ? "READY" : "MISCONFIGURED";
+    if (string.Equals(options.Provider, "OpenAI", StringComparison.OrdinalIgnoreCase))
+        return !string.IsNullOrWhiteSpace(options.OpenAiApiKey) && !string.IsNullOrWhiteSpace(options.Model)
+            ? "READY"
+            : "MISCONFIGURED";
+    return "MISCONFIGURED";
+}
 
 static void ConfigureGitHubClient(HttpClient client, IConfiguration configuration)
 {

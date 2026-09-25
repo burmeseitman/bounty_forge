@@ -122,7 +122,8 @@ public sealed class OpportunityAnalyzerTests
         opportunity.Analysis = _analyzer.Analyze(opportunity);
         var generator = new AiCodingAgentPromptGenerator(
             new HttpClient(new StubHandler(response)) { BaseAddress = new Uri("https://api.openai.com/v1/") },
-            new OpenAiPromptOptions { Enabled = true, ApiKey = "test-key", Model = "test-model" },
+            new AiPromptOptions { Enabled = true, Provider = "OpenAI", OpenAiApiKey = "test-key", Model = "test-model" },
+            new StubCodexRunner(),
             new CodingAgentPromptGenerator());
 
         var result = await generator.GenerateAsync(opportunity, CancellationToken.None);
@@ -140,7 +141,8 @@ public sealed class OpportunityAnalyzerTests
         var opportunity = Opportunity("Task", "Implement and test the change.");
         var generator = new AiCodingAgentPromptGenerator(
             new HttpClient(new StubHandler("{}")) { BaseAddress = new Uri("https://api.openai.com/v1/") },
-            new OpenAiPromptOptions(),
+            new AiPromptOptions(),
+            new StubCodexRunner(),
             new CodingAgentPromptGenerator());
 
         var result = await generator.GenerateAsync(opportunity, CancellationToken.None);
@@ -148,6 +150,24 @@ public sealed class OpportunityAnalyzerTests
         Assert.False(result.AiGenerated);
         Assert.Contains("AI prompt generation is disabled", result.Prompt);
         Assert.Contains("deterministic fallback prompt", result.Prompt);
+    }
+
+    [Fact]
+    public async Task AiCodingPrompt_UsesCodexCliSubscriptionProvider()
+    {
+        var opportunity = Opportunity("Fix API validation", "Reject invalid input and add a regression test.");
+        var generator = new AiCodingAgentPromptGenerator(
+            new HttpClient(new StubHandler("{}")) { BaseAddress = new Uri("https://api.openai.com/v1/") },
+            new AiPromptOptions { Enabled = true, Provider = "CodexCli" },
+            new StubCodexRunner("# Coding Agent Task\n## Goal\nFix the validation defect."),
+            new CodingAgentPromptGenerator());
+
+        var result = await generator.GenerateAsync(opportunity, CancellationToken.None);
+
+        Assert.True(result.AiGenerated);
+        Assert.Equal("Codex CLI (subscription)", result.Generator);
+        Assert.Contains("Fix the validation defect", result.Prompt);
+        Assert.Contains("The model has not inspected or cloned the repository", result.Prompt);
     }
 
     [Fact]
@@ -192,5 +212,13 @@ public sealed class OpportunityAnalyzerTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") });
+    }
+
+    private sealed class StubCodexRunner(string output = "") : ICodexCliPromptRunner
+    {
+        public bool IsAvailable => true;
+
+        public Task<CodexCliPromptResult> GenerateAsync(string prompt, CancellationToken cancellationToken) =>
+            Task.FromResult(new CodexCliPromptResult(true, output, "Codex CLI (subscription)"));
     }
 }

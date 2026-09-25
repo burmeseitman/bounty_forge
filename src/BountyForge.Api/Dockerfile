@@ -22,13 +22,16 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 WORKDIR /app
+ARG CODEX_CLI_VERSION=0.152.1
 
 # Use the patched host SQLite library instead of the vulnerable native binary
 # included by the default EF SQLite meta-package.
-RUN apk add --no-cache curl sqlite-libs \
+RUN apk add --no-cache curl nodejs npm sqlite-libs \
+    && npm install --global "@openai/codex@${CODEX_CLI_VERSION}" \
+    && npm cache clean --force \
     && ln -s /usr/lib/libsqlite3.so.0 /usr/lib/libsqlite3.so \
-    && mkdir -p /data \
-    && chown "$APP_UID:$APP_UID" /data
+    && mkdir -p /data /home/app/.codex /tmp/bountyforge-codex \
+    && chown -R "$APP_UID:$APP_UID" /data /home/app /tmp/bountyforge-codex
 
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
 

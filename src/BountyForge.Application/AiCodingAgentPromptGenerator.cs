@@ -6,19 +6,23 @@ using BountyForge.Domain;
 
 namespace BountyForge.Application;
 
-public sealed class OpenAiPromptOptions
+public sealed class AiPromptOptions
 {
     public bool Enabled { get; set; }
-    public string ApiKey { get; set; } = string.Empty;
-    public string Model { get; set; } = "gpt-6-astra";
+    public string Provider { get; set; } = "CodexCli";
+    public string Model { get; set; } = string.Empty;
+    public string OpenAiApiKey { get; set; } = string.Empty;
     public int MaxOutputTokens { get; set; } = 3_500;
+    public string CodexExecutable { get; set; } = "codex";
+    public int TimeoutSeconds { get; set; } = 180;
 }
 
 public sealed record CodingPromptResult(string Prompt, bool AiGenerated, string Generator, string? Warning = null);
 
 public sealed class AiCodingAgentPromptGenerator(
     HttpClient httpClient,
-    OpenAiPromptOptions options,
+    AiPromptOptions options,
+    ICodexCliPromptRunner codexCli,
     CodingAgentPromptGenerator fallback)
 {
     private const string Instructions = """
@@ -43,16 +47,23 @@ public sealed class AiCodingAgentPromptGenerator(
     public async Task<CodingPromptResult> GenerateAsync(BountyOpportunity opportunity, CancellationToken cancellationToken)
     {
         if (!options.Enabled)
-            return Fallback(opportunity, "AI prompt generation is disabled. Set OPENAI_ENABLED=true to enable it.");
-        if (string.IsNullOrWhiteSpace(options.ApiKey))
-            return Fallback(opportunity, "AI prompt generation is enabled, but OPENAI_API_KEY is not configured.");
+            return Fallback(opportunity, "AI prompt generation is disabled. Set AI_PROMPT_ENABLED=true to enable it.");
+
+        if (string.Equals(options.Provider, "CodexCli", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(options.Provider, "codex-cli", StringComparison.OrdinalIgnoreCase))
+            return await GenerateWithCodexCliAsync(opportunity, cancellationToken);
+
+        if (!string.Equals(options.Provider, "OpenAI", StringComparison.OrdinalIgnoreCase))
+            return Fallback(opportunity, $"Unknown AI prompt provider '{options.Provider}'. Use CodexCli or OpenAI.");
+        if (string.IsNullOrWhiteSpace(options.OpenAiApiKey))
+            return Fallback(opportunity, "The OpenAI provider is enabled, but OPENAI_API_KEY is not configured.");
         if (string.IsNullOrWhiteSpace(options.Model))
-            return Fallback(opportunity, "AI prompt generation is enabled, but OPENAI_MODEL is empty.");
+            return Fallback(opportunity, "The OpenAI provider is enabled, but AI_PROMPT_MODEL is empty.");
 
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "responses");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.OpenAiApiKey);
             request.Content = JsonContent.Create(new
             {
                 model = options.Model,
@@ -73,7 +84,7 @@ public sealed class AiCodingAgentPromptGenerator(
                 return Fallback(opportunity, "OpenAI returned no usable prompt text.");
 
             return new CodingPromptResult(
-                WrapGeneratedPrompt(opportunity, generated.Trim()),
+                WrapGeneratedPrompt(opportunity, generated.Trim(), $"OpenAI Responses API ({options.Model})"),
                 true,
                 $"OpenAI Responses API ({options.Model})");
         }
@@ -84,6 +95,34 @@ public sealed class AiCodingAgentPromptGenerator(
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
             return Fallback(opportunity, $"OpenAI prompt generation was unavailable: {ex.GetType().Name}.");
+        }
+    }
+
+    private async Task<CodingPromptResult> GenerateWithCodexCliAsync(BountyOpportunity opportunity, CancellationToken cancellationToken)
+    {
+        if (!codexCli.IsAvailable)
+            return Fallback(opportunity, $"Codex CLI was not found at '{options.CodexExecutable}'.");
+
+        try
+        {
+            var result = await codexCli.GenerateAsync($"{Instructions}\n\n{BuildInput(opportunity)}", cancellationToken);
+            if (!result.Success)
+                return Fallback(opportunity, result.Error ?? "Codex CLI did not generate a prompt.");
+            if (string.IsNullOrWhiteSpace(result.Output))
+                return Fallback(opportunity, "Codex CLI returned no usable prompt text.");
+
+            return new CodingPromptResult(
+                WrapGeneratedPrompt(opportunity, result.Output.Trim(), result.Generator),
+                true,
+                result.Generator);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            return Fallback(opportunity, $"Codex CLI prompt generation was unavailable: {ex.GetType().Name}.");
         }
     }
 
@@ -120,11 +159,11 @@ public sealed class AiCodingAgentPromptGenerator(
             """;
     }
 
-    private string WrapGeneratedPrompt(BountyOpportunity opportunity, string generated)
+    private static string WrapGeneratedPrompt(BountyOpportunity opportunity, string generated, string generator)
     {
         var source = opportunity.SourceUrl ?? "Not provided";
         return $"""
-            > **AI generation:** OpenAI Responses API using `{options.Model}`.
+            > **AI generation:** {generator}.
             > **Repository boundary:** The model has not inspected or cloned the repository. Verify every repository-specific assumption after opening the codebase.
             > **Human boundary:** Do not claim the bounty, publish code, push, open a pull request, submit externally, connect a wallet, or accept legal terms without explicit user approval.
             > **Source:** {source}
