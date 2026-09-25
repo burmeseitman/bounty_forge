@@ -1,0 +1,6 @@
+@BountyForge.Api_HostAddress = http://localhost:0
+
+GET {{BountyForge.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

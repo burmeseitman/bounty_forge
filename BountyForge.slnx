@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BountyForge.Api/BountyForge.Api.csproj" />
+    <Project Path="src/BountyForge.Application/BountyForge.Application.csproj" />
+    <Project Path="src/BountyForge.Domain/BountyForge.Domain.csproj" />
+    <Project Path="src/BountyForge.Infrastructure/BountyForge.Infrastructure.csproj" />
+    <Project Path="src/BountyForge.Workers/BountyForge.Workers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BountyForge.Tests/BountyForge.Tests.csproj" />
+  </Folder>
+</Solution>
