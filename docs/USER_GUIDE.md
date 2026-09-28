@@ -332,13 +332,15 @@ The AI-generated prompt contains:
 - a security review and definition of done;
 - explicit repository and human-approval boundaries.
 
+The opening lines beginning with `>` are Markdown blockquotes added by BountyForge. They identify the prompt generator, state that the repository has not yet been inspected, preserve the human-approval boundary, and record the source URL. They are context and safety notes—not terminal commands—but you should keep them when assigning the task to Codex. Use **Copy** beside the expanded prompt to copy the complete prompt, including these lines.
+
 The model has not inspected or cloned the repository at this stage. The generated plan is a starting brief, not proof that the proposed implementation is correct. Once Codex opens the repository, it must inspect the actual project instructions and revise the plan using evidence from the codebase.
 
 If AI is disabled or the request fails, BountyForge saves the original deterministic prompt with a visible **Generation notice** explaining why the fallback was used. Do not mistake a fallback prompt for an AI-generated plan.
 
 For a work item created before AI generation was enabled, open **My Work** and select **Regenerate prompt**. This replaces only the saved prompt; it does not change your code, work status, or external submission.
 
-Copy the prompt into Codex or another coding agent only after reviewing it.
+Copy the complete prompt into Codex or another coding agent only after reviewing it.
 
 When working with an unfamiliar repository:
 
