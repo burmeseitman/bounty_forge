@@ -81,7 +81,7 @@ docker compose logs -f
 docker compose down
 ```
 
-SQLite data is stored in the named `bountyforge-data` volume and survives ordinary container recreation. `docker compose down -v` deletes that volume and all Docker-stored BountyForge data, so use it only when a full reset is intended.
+SQLite data is stored in the named `bountyforge-data` volume and managed repository clones use `bountyforge-repositories`; both survive ordinary container recreation. `docker compose down -v` deletes these volumes and all Docker-stored BountyForge data and clones, so use it only when a full reset is intended.
 
 Set `GITHUB_TOKEN` only in the local `.env` file if a higher GitHub API rate limit is needed. AI-assisted prompts default to the Codex CLI provider, which can reuse a ChatGPT-authenticated Codex subscription and does not require an OpenAI API key. The Docker container keeps its Codex login in the separate `bountyforge-codex-auth` volume. See the user guide for the one-time sign-in command. The API is not published directly to the host; browser traffic goes through Nginx on `BOUNTYFORGE_PORT`.
 
@@ -171,6 +171,7 @@ dotnet tool run dotnet-ef migrations add Name --project src/BountyForge.Infrastr
 - `POST /api/providers/scan`
 - `POST /api/opportunities/{id}/start`
 - `GET/PATCH /api/work-items`
+- `DELETE /api/work-items/{id}` — cancel unsubmitted work and delete its managed repository clone.
 - `POST /api/work-items/{id}/prompt/regenerate`
 - `PUT /api/work-items/{id}/payment`
 - `GET/PUT /api/settings/skills`

@@ -262,6 +262,19 @@ Replace the placeholders with the real repository information. Fork first when t
 
 Recheck the original bounty after cloning and periodically while working. Stop or reassess if it is closed, assigned to somebody else, cancelled, materially changed, or already solved.
 
+### Cancel work and remove the managed repository
+
+For work that has not been submitted, won, or paid:
+
+1. Open **My Work**.
+2. Select **Cancel work** on the work item.
+3. Read the destructive-action warning carefully.
+4. Confirm only when you want to remove the local work record permanently.
+
+Cancellation returns the opportunity to `CANDIDATE` so it can be reconsidered later. If the work item has a repository clone registered inside BountyForge's managed repository directory, that directory and all files inside it—including uncommitted work—are permanently deleted first. If deletion fails or the recorded path is outside the managed directory, cancellation stops and the work item remains.
+
+**Start work currently does not clone a repository automatically**, so a work item normally has no managed repository attached. Repositories cloned manually outside BountyForge's managed directory are deliberately never deleted by this action. Submitted, won, and paid work cannot be cancelled because those records belong to the local submission and payment ledger.
+
 ## 8. Use the coding-agent prompt
 
 In **My Work**, expand **Coding agent prompt**.

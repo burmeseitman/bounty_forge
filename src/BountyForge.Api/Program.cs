@@ -31,6 +31,8 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddSingleton<ManualOpportunityNormalizer>();
 builder.Services.AddSingleton<DuplicateDetector>();
 builder.Services.AddSingleton<CodingAgentPromptGenerator>();
+builder.Services.AddSingleton(sp => new ManagedRepositoryCleaner(
+    sp.GetRequiredService<IOptions<BountyForgeOptions>>().Value.ManagedRepositoriesRoot));
 builder.Services.AddSingleton<ICodexCliPromptRunner>(sp => new CodexCliPromptRunner(
     sp.GetRequiredService<IOptions<AiPromptOptions>>().Value));
 builder.Services.AddHttpClient("OpenAI", client =>
@@ -148,6 +150,33 @@ api.MapPatch("/work-items/{id:guid}", async (Guid id, WorkItemUpdate update, Bou
     if (update.Result is not null) work.Result = update.Result;
     await db.SaveChangesAsync(ct);
     return Results.Ok(work);
+});
+api.MapDelete("/work-items/{id:guid}", async (Guid id, BountyForgeDbContext db, ManagedRepositoryCleaner repositories, IActivityPublisher activity, CancellationToken ct) =>
+{
+    var work = await db.WorkItems.Include(x => x.Opportunity).Include(x => x.Payment).SingleOrDefaultAsync(x => x.Id == id, ct);
+    if (work is null) return Results.NotFound();
+    if (work.Status is OpportunityStatus.Submitted or OpportunityStatus.Won or OpportunityStatus.Paid)
+        return Results.BadRequest(new { message = "Submitted, won, or paid work must be retained in the local ledger." });
+
+    var cleanup = repositories.Delete(work.WorkingDirectory);
+    if (!cleanup.CanRemoveWorkItem)
+        return Results.Conflict(new { message = cleanup.Message });
+
+    var opportunityId = work.OpportunityId;
+    var title = work.Opportunity.Title;
+    work.Opportunity.Status = work.Opportunity.DeadlineUtc is { } deadline && deadline <= DateTimeOffset.UtcNow
+        ? OpportunityStatus.Expired
+        : work.Opportunity.SourceAvailable ? OpportunityStatus.Candidate : OpportunityStatus.Watchlist;
+    db.WorkItems.Remove(work);
+    await db.SaveChangesAsync(ct);
+    await activity.PublishAsync(new("work-cancelled", $"Cancelled local work: {title}. {cleanup.Message}", opportunityId), ct);
+    return Results.Ok(new
+    {
+        workItemId = id,
+        opportunityId,
+        repositoryDeleted = cleanup.RepositoryDeleted,
+        message = cleanup.Message
+    });
 });
 api.MapPut("/work-items/{id:guid}/payment", async (Guid id, PaymentUpdate update, BountyForgeDbContext db, CancellationToken ct) =>
 {

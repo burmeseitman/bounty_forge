@@ -52,6 +52,7 @@ public sealed class RankingOptions
 public sealed class BountyForgeOptions
 {
     public int ScanIntervalMinutes { get; set; } = 60;
+    public string ManagedRepositoriesRoot { get; set; } = ".bountyforge/repositories";
     public decimal MinimumRewardUsd { get; set; } = 50;
     public int MinimumSkillFit { get; set; } = 55;
     public string MaximumRisk { get; set; } = "Medium";
@@ -59,4 +60,3 @@ public sealed class BountyForgeOptions
     public string[] PreferredCategories { get; set; } = ["Software", "AI", "API", "Security", "Automation", "Research"];
     public RankingOptions Ranking { get; set; } = new();
 }
-

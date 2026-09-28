@@ -171,6 +171,53 @@ public sealed class OpportunityAnalyzerTests
     }
 
     [Fact]
+    public void ManagedRepositoryCleaner_DeletesOnlyAChildOfTheManagedRoot()
+    {
+        var root = Directory.CreateTempSubdirectory("bountyforge-managed-");
+        try
+        {
+            var repository = Directory.CreateDirectory(Path.Combine(root.FullName, "work-item-1"));
+            File.WriteAllText(Path.Combine(repository.FullName, "README.md"), "test");
+            var cleaner = new ManagedRepositoryCleaner(root.FullName);
+
+            var rootResult = cleaner.Delete(root.FullName);
+            var result = cleaner.Delete(repository.FullName);
+
+            Assert.False(rootResult.CanRemoveWorkItem);
+            Assert.True(Directory.Exists(root.FullName));
+            Assert.True(result.CanRemoveWorkItem);
+            Assert.True(result.RepositoryDeleted);
+            Assert.False(Directory.Exists(repository.FullName));
+        }
+        finally
+        {
+            if (root.Exists) root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ManagedRepositoryCleaner_RejectsPathsOutsideTheManagedRoot()
+    {
+        var root = Directory.CreateTempSubdirectory("bountyforge-managed-");
+        var outside = Directory.CreateTempSubdirectory("bountyforge-outside-");
+        try
+        {
+            var cleaner = new ManagedRepositoryCleaner(root.FullName);
+
+            var result = cleaner.Delete(outside.FullName);
+
+            Assert.False(result.CanRemoveWorkItem);
+            Assert.False(result.RepositoryDeleted);
+            Assert.True(Directory.Exists(outside.FullName));
+        }
+        finally
+        {
+            if (root.Exists) root.Delete(recursive: true);
+            if (outside.Exists) outside.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void DuplicateDetector_MatchesCanonicalUrlButNotUncertainTitleAlone()
     {
         var detector = new DuplicateDetector();

@@ -1,12 +1,13 @@
 /* eslint-disable react/set-state-in-effect -- effects intentionally synchronize API and SignalR state */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
-import { Activity, AlertTriangle, Banknote, Bell, Bot, BriefcaseBusiness, ChevronRight, CircleDollarSign, Command, Database, ExternalLink, Filter, Gauge, GitBranch, LayoutDashboard, ListFilter, Menu, Plus, Radio, RefreshCw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Trophy, WalletCards, X } from 'lucide-react'
+import { Activity, AlertTriangle, Banknote, Bell, Bot, BriefcaseBusiness, ChevronRight, CircleDollarSign, Command, Database, ExternalLink, Filter, Gauge, GitBranch, LayoutDashboard, ListFilter, Menu, Plus, Radio, RefreshCw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Trophy, WalletCards, X } from 'lucide-react'
 
 type Analysis = { skillFitScore: number; skillFitReasonsJson: string; skillGapsJson: string; aiAssistPercent: number; aiAssistLevel: string; minimumHours: number; likelyHours: number; maximumHours: number; riskLevel: string; riskEvidenceJson: string; opportunityScore: number; estimatedExpectedValueUsd?: number; estimatedExpectedValuePerHourUsd?: number; estimatedCompletionLikelihood: number }
 type Opportunity = { id: string; provider: string; title: string; description: string; sourceUrl?: string; organization?: string; rewardAmount?: number; rewardCurrency: string; estimatedUsdValue?: number; paymentType: string; paymentNetwork?: string; kycStatus: string; kycEvidence: string; deadlineUtc?: string; status: string; requiredSkillsJson: string; analysis?: Analysis; evidence: Array<{ id: string; evidenceType: string; extractedText: string; confidence: string }> }
 type Dashboard = { openOpportunities: number; highFitCandidates: number; potentialRewardsUsd: number; estimatedExpectedValueUsd: number; inProgress: number; submitted: number; won: number; actualPaidUsd: number; actualHours: number; effectiveEarningsPerHour: number; successRate: number }
-type WorkItem = { id: string; status: string; actualHours?: number; submissionUrl?: string; codingAgentPrompt: string; opportunity: Opportunity; payment?: { status: string; usdValueAtPayment?: number } }
+type WorkItem = { id: string; status: string; workingDirectory?: string; actualHours?: number; submissionUrl?: string; codingAgentPrompt: string; opportunity: Opportunity; payment?: { status: string; usdValueAtPayment?: number } }
+type CancelWorkResult = { repositoryDeleted: boolean; message: string }
 type Provider = { name: string; status: string; lastSuccessfulScanUtc?: string; lastError?: string; requestsToday: number; rateLimitRemaining?: number }
 type SystemInfo = { api: string; database: string; signalR: string; aiPrompt?: { status: string; model: string }; providers: Provider[]; recentEvents: ActivityEvent[] }
 type ActivityEvent = { type: string; message: string; opportunityId?: string; createdAtUtc?: string }
@@ -42,6 +43,7 @@ function App() {
   const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [mobileNav, setMobileNav] = useState(false)
 
   const load = useCallback(async () => {
@@ -66,6 +68,18 @@ function App() {
   const scan = async () => { setBusy(true); try { await api('/api/providers/scan', { method: 'POST' }); await load() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }
   const startWork = async (id: string) => { setBusy(true); try { await api(`/api/opportunities/${id}/start`, { method: 'POST' }); setSelected(null); setPage('My Work'); await load() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }
   const regeneratePrompt = async (id: string) => { setBusy(true); try { await api(`/api/work-items/${id}/prompt/regenerate`, { method: 'POST' }); await load() } catch (e) { setError((e as Error).message) } finally { setBusy(false) } }
+  const cancelWork = async (work: WorkItem) => {
+    const repositoryWarning = work.workingDirectory
+      ? 'Its managed repository clone and all uncommitted files inside it will also be permanently deleted.'
+      : 'No managed repository clone is attached to this work item.'
+    if (!window.confirm(`Cancel “${work.opportunity.title}”?\n\n${repositoryWarning}\n\nThis removes the local work record and cannot be undone.`)) return
+    setBusy(true); setNotice(null)
+    try {
+      const result = await api<CancelWorkResult>(`/api/work-items/${work.id}`, { method: 'DELETE' })
+      setNotice(result.repositoryDeleted ? 'Work cancelled and the managed repository clone was deleted.' : `Work cancelled. ${result.message}`)
+      await load()
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
   const navigation: Array<[Page, typeof Activity]> = [['Dashboard', LayoutDashboard], ['Opportunities', ListFilter], ['Candidates', Sparkles], ['My Work', BriefcaseBusiness], ['Submitted', Trophy], ['Payments', WalletCards], ['Sources', Radio], ['Settings', Settings], ['System', Activity]]
   const candidates = opportunities.filter(o => o.status === 'CANDIDATE')
 
@@ -80,9 +94,10 @@ function App() {
       <header className="sticky top-0 z-30 flex h-16 items-center border-b border-white/[.06] bg-[#070a0f]/80 px-4 backdrop-blur-xl sm:px-7"><button className="mr-3 lg:hidden" onClick={() => setMobileNav(true)}><Menu/></button><div><h1 className="text-sm font-bold">{page}</h1><p className="hidden text-[10px] text-slate-600 sm:block">Find crypto work. Evaluate it. Complete it. Get paid.</p></div><div className="ml-auto flex items-center gap-2"><div className="hidden items-center gap-2 rounded-lg border border-emerald-400/10 bg-emerald-400/[.06] px-3 py-1.5 text-[10px] font-bold tracking-widest text-emerald-300 sm:flex"><span className="size-1.5 animate-pulse rounded-full bg-emerald-400"/>LIVE</div><button className="rounded-lg border border-white/[.07] p-2 text-slate-500 hover:text-white"><Bell size={16}/></button><button onClick={() => setImporting(true)} className="flex items-center gap-2 rounded-lg bg-cyan-300 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-200"><Plus size={15}/> Import</button></div></header>
       <div className="mx-auto max-w-[1500px] p-4 sm:p-7">
         {error && <div className="mb-5 flex items-center gap-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-sm text-rose-200"><AlertTriangle size={17}/>{error}<button className="ml-auto" onClick={() => setError(null)}><X size={16}/></button></div>}
+        {notice && <div className="mb-5 flex items-center gap-3 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-3 text-sm text-emerald-200"><ShieldCheck size={17}/>{notice}<button className="ml-auto" onClick={() => setNotice(null)}><X size={16}/></button></div>}
         {page === 'Dashboard' && <DashboardView data={dashboard} opportunities={candidates} events={events} onSelect={setSelected} onScan={scan} busy={busy}/>} 
         {(page === 'Opportunities' || page === 'Candidates') && <OpportunitiesView items={page === 'Candidates' ? candidates : opportunities} onSelect={setSelected}/>} 
-        {(page === 'My Work' || page === 'Submitted') && <WorkView items={workItems.filter(w => page === 'My Work' ? true : ['SUBMITTED','WON','PAID','LOST'].includes(w.status))} onRegeneratePrompt={regeneratePrompt} busy={busy}/>} 
+        {(page === 'My Work' || page === 'Submitted') && <WorkView items={workItems.filter(w => page === 'My Work' ? true : ['SUBMITTED','WON','PAID','LOST'].includes(w.status))} onRegeneratePrompt={regeneratePrompt} onCancelWork={cancelWork} busy={busy}/>}
         {page === 'Payments' && <PaymentsView items={workItems}/>} 
         {page === 'Sources' && <SourcesView providers={system?.providers ?? []} onScan={scan} busy={busy}/>} 
         {page === 'Settings' && <SettingsView/>} 
@@ -109,13 +124,13 @@ function OpportunitiesView({ items, onSelect }: { items: Opportunity[]; onSelect
   return <div className="space-y-5"><div className="flex flex-col gap-3 xl:flex-row"><div className="relative flex-1"><Search size={16} className="absolute left-3 top-3 text-slate-600"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search title, sponsor, skills…" className="input pl-10"/></div><select className="select" value={currency} onChange={e=>setCurrency(e.target.value)}><option value="ALL">All currencies</option><option value="USDC">USDC</option><option value="SOL">SOL</option><option value="USDT">USDT</option></select><select className="select" value={kyc} onChange={e=>setKyc(e.target.value)}><option value="ALL">All KYC states</option><option value="NO_KYC_CONFIRMED">No KYC confirmed</option><option value="NO_REQUIREMENT_FOUND">No requirement found</option><option value="UNKNOWN">Unknown</option><option value="KYC_REQUIRED">KYC required</option></select><button className="secondary"><SlidersHorizontal size={15}/>More filters</button></div><div className="overflow-hidden rounded-xl border border-white/[.06] bg-[#0d121a]/90"><div className="flex items-center justify-between border-b border-white/[.06] px-5 py-3"><span className="text-xs text-slate-500">{filtered.length} opportunities</span><span className="text-[10px] text-slate-700">UNKNOWN KYC is never treated as confirmed</span></div><div className="divide-y divide-white/[.05]">{filtered.map(o=><OpportunityRow key={o.id} item={o} onClick={()=>onSelect(o)}/>)}{filtered.length===0&&<Empty text="No opportunities match these filters."/>}</div></div></div>
 }
 
-function WorkView({ items, onRegeneratePrompt, busy }: { items: WorkItem[]; onRegeneratePrompt: (id: string) => void; busy: boolean }) {
+function WorkView({ items, onRegeneratePrompt, onCancelWork, busy }: { items: WorkItem[]; onRegeneratePrompt: (id: string) => void; onCancelWork: (work: WorkItem) => void; busy: boolean }) {
   return <div className="grid gap-4 xl:grid-cols-2">
     {items.map(w=><div key={w.id} className="rounded-xl border border-white/[.06] bg-[#0d121a] p-5">
       <div className="mb-4 flex items-start justify-between"><div><p className="label">{w.opportunity.provider}</p><h3 className="mt-1 font-bold">{w.opportunity.title}</h3></div><Badge value={w.status} kind={w.status==='PAID'?'good':'cyan'}/></div>
       <div className="grid grid-cols-3 gap-3 border-y border-white/[.05] py-4 text-xs"><div><p className="label">REWARD</p>{w.opportunity.rewardAmount ? `${w.opportunity.rewardAmount} ${nice(w.opportunity.rewardCurrency)}` : 'Unknown'}</div><div><p className="label">ACTUAL HOURS</p>{w.actualHours ?? '—'}</div><div><p className="label">PAYMENT</p>{nice(w.payment?.status)}</div></div>
       <details className="mt-4"><summary className="cursor-pointer text-xs font-semibold text-cyan-300">Coding agent prompt</summary><pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-black/30 p-4 text-[10px] leading-relaxed text-slate-400">{w.codingAgentPrompt}</pre></details>
-      <button disabled={busy} onClick={()=>onRegeneratePrompt(w.id)} className="secondary mt-4 disabled:opacity-40"><Bot size={15}/>{busy?'Generating…':'Regenerate prompt'}</button>
+      <div className="mt-4 flex flex-wrap gap-2"><button disabled={busy} onClick={()=>onRegeneratePrompt(w.id)} className="secondary disabled:opacity-40"><Bot size={15}/>{busy?'Working…':'Regenerate prompt'}</button>{!['SUBMITTED','WON','PAID'].includes(w.status)&&<button disabled={busy} onClick={()=>onCancelWork(w)} className="inline-flex items-center gap-2 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-400/15 disabled:opacity-40"><Trash2 size={15}/>Cancel work</button>}</div>
     </div>)}
     {items.length===0&&<div className="col-span-full"><Empty text="No work items yet. Start from an opportunity detail."/></div>}
   </div>

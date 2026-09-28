@@ -30,7 +30,7 @@ RUN apk add --no-cache curl nodejs npm sqlite-libs \
     && npm install --global "@openai/codex@${CODEX_CLI_VERSION}" \
     && npm cache clean --force \
     && ln -s /usr/lib/libsqlite3.so.0 /usr/lib/libsqlite3.so \
-    && mkdir -p /data /home/app/.codex /tmp/bountyforge-codex \
+    && mkdir -p /data /data/repositories /home/app/.codex /tmp/bountyforge-codex \
     && chown -R "$APP_UID:$APP_UID" /data /home/app /tmp/bountyforge-codex
 
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .

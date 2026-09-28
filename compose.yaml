@@ -11,6 +11,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__BountyForge: Data Source=/data/bountyforge.db
       BountyForge__ScanIntervalMinutes: ${SCAN_INTERVAL_MINUTES:-60}
+      BountyForge__ManagedRepositoriesRoot: /data/repositories
       GitHub__Token: ${GITHUB_TOKEN:-}
       AiPrompt__Enabled: ${AI_PROMPT_ENABLED:-false}
       AiPrompt__Provider: ${AI_PROMPT_PROVIDER:-CodexCli}
@@ -23,6 +24,7 @@ services:
     volumes:
       - bountyforge-data:/data
       - bountyforge-codex-auth:/home/app/.codex
+      - bountyforge-repositories:/data/repositories
     expose:
       - "8080"
     healthcheck:
@@ -63,6 +65,8 @@ volumes:
     name: bountyforge-data
   bountyforge-codex-auth:
     name: bountyforge-codex-auth
+  bountyforge-repositories:
+    name: bountyforge-repositories
 
 networks:
   bountyforge:
