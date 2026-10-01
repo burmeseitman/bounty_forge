@@ -80,7 +80,9 @@ To scan immediately:
 
 The background worker also scans shortly after startup and then at the configured interval. The default interval is 60 minutes.
 
-The provider searches open GitHub issues containing bounty and cryptocurrency-payment terms such as USDC or SOL. Search matches are real GitHub issues, but a search match is not proof that the sponsor is legitimate or that payment is guaranteed.
+The provider searches open GitHub issues containing bounty and cryptocurrency-payment terms such as USDC or SOL. It imports only listings where the issue text contains an explicit reward expression—for example, `Reward: 500 USDC`—and ignores bare protocol identifiers such as `x402` or `EIP-3009`. A matching reward expression is still not proof that the sponsor is legitimate or that payment is guaranteed.
+
+Each scan also removes unstarted GitHub listings that no longer satisfy this explicit-reward rule. Started work is retained so local work history is never silently discarded, but any incorrectly inferred reward is cleared and its analysis is recalculated.
 
 ### Provider status
 

@@ -18,6 +18,60 @@ public sealed class DiscoveryRunner(
     {
         var imported = 0;
         var existing = await db.Opportunities.AsNoTracking().ToListAsync(cancellationToken);
+        var startedOpportunityIds = await db.WorkItems.AsNoTracking().Select(x => x.OpportunityId).ToHashSetAsync(cancellationToken);
+        var invalidGitHubImports = existing
+            .Where(x => x.Provider.Equals("GitHub", StringComparison.OrdinalIgnoreCase) &&
+                        !GitHubBountyProvider.HasExplicitRewardOffer(x.Title, x.Description) &&
+                        (!startedOpportunityIds.Contains(x.Id) ||
+                         x.RewardAmount is not null ||
+                         x.RewardCurrency != RewardCurrency.Unknown ||
+                         x.EstimatedUsdValue is not null))
+            .ToList();
+        if (invalidGitHubImports.Count > 0)
+        {
+            var unstartedImports = invalidGitHubImports.Where(x => !startedOpportunityIds.Contains(x.Id)).ToList();
+            var unstartedIds = unstartedImports.Select(x => x.Id).ToHashSet();
+            db.Opportunities.RemoveRange(unstartedImports);
+            existing.RemoveAll(x => unstartedIds.Contains(x.Id));
+
+            var startedIds = invalidGitHubImports.Where(x => startedOpportunityIds.Contains(x.Id)).Select(x => x.Id).ToHashSet();
+            var retainedStartedImports = await db.Opportunities
+                .Include(x => x.Analysis)
+                .Include(x => x.Evidence)
+                .Where(x => startedIds.Contains(x.Id))
+                .ToListAsync(cancellationToken);
+            foreach (var opportunity in retainedStartedImports)
+            {
+                var workStatus = opportunity.Status;
+                opportunity.RewardAmount = null;
+                opportunity.RewardCurrency = RewardCurrency.Unknown;
+                opportunity.EstimatedUsdValue = null;
+                var previousAnalysis = opportunity.Analysis;
+                var correctedAnalysis = analyzer.Analyze(opportunity);
+                opportunity.Status = workStatus;
+                if (previousAnalysis is not null)
+                {
+                    correctedAnalysis.Id = previousAnalysis.Id;
+                    correctedAnalysis.OpportunityId = opportunity.Id;
+                    db.Entry(previousAnalysis).CurrentValues.SetValues(correctedAnalysis);
+                    opportunity.Analysis = previousAnalysis;
+                }
+                else
+                {
+                    opportunity.Analysis = correctedAnalysis;
+                }
+                db.SourceEvidence.RemoveRange(opportunity.Evidence.Where(x => x.EvidenceType == EvidenceType.Reward));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            logger.LogInformation(
+                "Removed {RemovedCount} unstarted GitHub listings and corrected {RetainedCount} started listings without an explicit reward offer",
+                unstartedImports.Count,
+                retainedStartedImports.Count);
+            await activity.PublishAsync(new(
+                "discovery-cleanup",
+                $"Removed {unstartedImports.Count} unstarted GitHub listings and corrected {retainedStartedImports.Count} started listings without an explicit reward offer."), cancellationToken);
+        }
         foreach (var provider in providers)
         {
             var state = await db.ProviderStates.SingleOrDefaultAsync(x => x.Name == provider.Name, cancellationToken);

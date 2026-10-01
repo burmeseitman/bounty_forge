@@ -28,7 +28,9 @@ public sealed class GitHubBountyProvider(HttpClient httpClient) : IBountyProvide
             {
                 if (issue.PullRequest is not null || string.IsNullOrWhiteSpace(issue.Body)) continue;
                 var combined = $"{issue.Title}\n{issue.Body}";
-                if (!combined.Contains("bounty", StringComparison.OrdinalIgnoreCase) || !combined.Contains(term, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!combined.Contains("bounty", StringComparison.OrdinalIgnoreCase) ||
+                    !combined.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    !HasExplicitRewardOffer(issue.Title, issue.Body)) continue;
                 var segments = issue.RepositoryUrl.Split('/', StringSplitOptions.RemoveEmptyEntries);
                 var organization = segments.Length >= 2 ? segments[^2] : null;
                 results[issue.Id] = new(Name, issue.Id.ToString(), issue.Title, issue.Body, issue.HtmlUrl, organization, issue.CreatedAt);
@@ -36,6 +38,9 @@ public sealed class GitHubBountyProvider(HttpClient httpClient) : IBountyProvide
         }
         return results.Values.ToList();
     }
+
+    public static bool HasExplicitRewardOffer(string title, string body) =>
+        OpportunityAnalyzer.TryExtractRewardOffer($"{title}\n{body}", out _, out _);
 
     private sealed record SearchResponse([property: JsonPropertyName("items")] GitHubIssue[] Items);
     private sealed record GitHubIssue(

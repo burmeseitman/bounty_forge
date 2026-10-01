@@ -3,7 +3,9 @@ using System.Text;
 using BountyForge.Application;
 using BountyForge.Domain;
 using BountyForge.Infrastructure;
+using BountyForge.Workers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BountyForge.Tests;
 
@@ -54,12 +56,37 @@ public sealed class OpportunityAnalyzerTests
     [InlineData("Reward: 500 USDC", RewardCurrency.Usdc, 500)]
     [InlineData("Bounty pays 12 SOL", RewardCurrency.Sol, 12)]
     [InlineData("Payment 300 in our project token", RewardCurrency.ProjectToken, 300)]
+    [InlineData("A reward of $750 is available", RewardCurrency.Fiat, 750)]
     public void Payment_IsClassified(string text, RewardCurrency currency, decimal amount)
     {
         var opportunity = Opportunity("Payment test", text);
         _analyzer.Analyze(opportunity);
         Assert.Equal(currency, opportunity.RewardCurrency);
         Assert.Equal(amount, opportunity.RewardAmount);
+    }
+
+    [Fact]
+    public void X402ProtocolAndBugBountyReference_AreNotParsedAsAReward()
+    {
+        const string text = "Services pay signs the x402 payment and produces an EIP-3009 USDC transfer. If enforcement is missing, I will take it to the bug bounty per SECURITY.md.";
+        var opportunity = Opportunity("Design question about spending policies", text);
+
+        _analyzer.Analyze(opportunity);
+
+        Assert.Null(opportunity.RewardAmount);
+        Assert.Equal(RewardCurrency.Unknown, opportunity.RewardCurrency);
+        Assert.False(OpportunityAnalyzer.TryExtractRewardOffer(text, out _, out _));
+    }
+
+    [Theory]
+    [InlineData("The average bounty is currently $1.00 and the bounty ceiling is $10.")]
+    [InlineData("This issue proposes a $25 - $50 USDC bounty.")]
+    [InlineData("The badge displays an open bounty total, e.g. 1.25 USDC across 2 bounties.")]
+    [InlineData("A source containing 2.89 USDC was mirrored with Real Reward $89.")]
+    [InlineData("An approved answer pays about $0.85 at the current board average.")]
+    public void AggregateExamplesAndRanges_AreNotFixedRewardOffers(string text)
+    {
+        Assert.False(OpportunityAnalyzer.TryExtractRewardOffer(text, out _, out _));
     }
 
     [Fact]
@@ -246,11 +273,51 @@ public sealed class OpportunityAnalyzerTests
     [Fact]
     public async Task GitHubProvider_ParsesOfficialSearchResponseAndSkipsPullRequests()
     {
-        const string json = """{"items":[{"id":1,"title":"API bounty 100 USDC","body":"Build an API bounty for 100 USDC","html_url":"https://github.com/o/r/issues/1","repository_url":"https://api.github.com/repos/o/r","created_at":"2026-01-01T00:00:00Z","pull_request":null},{"id":2,"title":"PR bounty USDC","body":"bounty USDC","html_url":"https://github.com/o/r/pull/2","repository_url":"https://api.github.com/repos/o/r","created_at":"2026-01-01T00:00:00Z","pull_request":{}}]}""";
+        const string json = """{"items":[{"id":1,"title":"API bounty 100 USDC","body":"Build an API bounty for 100 USDC","html_url":"https://github.com/o/r/issues/1","repository_url":"https://api.github.com/repos/o/r","created_at":"2026-01-01T00:00:00Z","pull_request":null},{"id":2,"title":"PR bounty USDC","body":"bounty USDC","html_url":"https://github.com/o/r/pull/2","repository_url":"https://api.github.com/repos/o/r","created_at":"2026-01-01T00:00:00Z","pull_request":{}},{"id":3,"title":"Design question","body":"The x402 payment produces an EIP-3009 USDC transfer. I may report it to the bug bounty later.","html_url":"https://github.com/o/r/issues/3","repository_url":"https://api.github.com/repos/o/r","created_at":"2026-01-01T00:00:00Z","pull_request":null}]}""";
         var client = new HttpClient(new StubHandler(json)) { BaseAddress = new Uri("https://api.github.com/") };
         var results = await new GitHubBountyProvider(client).DiscoverAsync(CancellationToken.None);
         Assert.Single(results);
         Assert.Equal("API bounty 100 USDC", results[0].Title);
+    }
+
+    [Fact]
+    public async Task DiscoveryCleanup_RemovesUnstartedFalsePositivesAndCorrectsStartedWork()
+    {
+        var options = new DbContextOptionsBuilder<BountyForgeDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var db = new BountyForgeDbContext(options);
+        const string falsePositiveText = "The x402 payment produces an EIP-3009 USDC transfer. I may report it to the bug bounty later.";
+        var unstarted = Opportunity("Unstarted design question", falsePositiveText);
+        unstarted.Provider = "GitHub";
+        unstarted.RewardAmount = 402;
+        unstarted.RewardCurrency = RewardCurrency.Usdc;
+        unstarted.Analysis = _analyzer.Analyze(unstarted);
+        var started = Opportunity("Started design question", falsePositiveText);
+        started.Provider = "GitHub";
+        started.RewardAmount = 402;
+        started.RewardCurrency = RewardCurrency.Usdc;
+        started.Analysis = _analyzer.Analyze(started);
+        started.Status = OpportunityStatus.InProgress;
+        started.Evidence.Add(new SourceEvidence { EvidenceType = EvidenceType.Reward, ExtractedText = "Listing text indicates 402 USDC." });
+        db.Opportunities.AddRange(unstarted, started);
+        db.WorkItems.Add(new BountyWorkItem { Opportunity = started, OpportunityId = started.Id });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var activity = new StubActivityPublisher();
+        var runner = new DiscoveryRunner([], db, _analyzer, new DuplicateDetector(), activity, NullLogger<DiscoveryRunner>.Instance);
+
+        await runner.RunAsync(CancellationToken.None);
+
+        Assert.Null(await db.Opportunities.FindAsync(unstarted.Id));
+        var retained = await db.Opportunities.Include(x => x.Analysis).Include(x => x.Evidence).SingleAsync(x => x.Id == started.Id);
+        Assert.Equal(OpportunityStatus.InProgress, retained.Status);
+        Assert.Null(retained.RewardAmount);
+        Assert.Equal(RewardCurrency.Unknown, retained.RewardCurrency);
+        Assert.Null(retained.Analysis!.EstimatedExpectedValueUsd);
+        Assert.DoesNotContain(retained.Evidence, x => x.EvidenceType == EvidenceType.Reward);
+        Assert.Single(activity.Events);
+
+        await runner.RunAsync(CancellationToken.None);
+        Assert.Single(activity.Events);
     }
 
     private static BountyOpportunity Opportunity(string title, string description) => new() { Title = title, Description = description, SourceReliability = Confidence.Medium };
@@ -267,5 +334,11 @@ public sealed class OpportunityAnalyzerTests
 
         public Task<CodexCliPromptResult> GenerateAsync(string prompt, CancellationToken cancellationToken) =>
             Task.FromResult(new CodexCliPromptResult(true, output, "Codex CLI (subscription)"));
+    }
+
+    private sealed class StubActivityPublisher : IActivityPublisher
+    {
+        public List<AnalysisProgress> Events { get; } = [];
+        public Task PublishAsync(AnalysisProgress progress, CancellationToken cancellationToken) { Events.Add(progress); return Task.CompletedTask; }
     }
 }

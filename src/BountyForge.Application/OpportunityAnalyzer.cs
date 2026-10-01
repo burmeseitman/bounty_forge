@@ -85,11 +85,17 @@ public sealed partial class OpportunityAnalyzer
 
     public static void ClassifyPayment(BountyOpportunity opportunity, string text)
     {
-        var match = RewardRegex().Match(text);
-        if (match.Success && decimal.TryParse(match.Groups[1].Value.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
-            opportunity.RewardAmount ??= amount;
+        if (TryExtractRewardOffer(text, out var amount, out var currency))
+        {
+            opportunity.RewardAmount = amount;
+            opportunity.RewardCurrency = currency;
+        }
+        else if (opportunity.RewardAmount is null)
+        {
+            opportunity.RewardCurrency = RewardCurrency.Unknown;
+            opportunity.EstimatedUsdValue = null;
+        }
 
-        opportunity.RewardCurrency = Currency(text);
         if (opportunity.RewardAmount is decimal reward)
             opportunity.EstimatedUsdValue = opportunity.RewardCurrency switch
             {
@@ -101,6 +107,25 @@ public sealed partial class OpportunityAnalyzer
             : Regex.IsMatch(text, @"direct(?:ly)?\s+(?:to\s+)?(?:your\s+)?wallet|wallet payment", RegexOptions.IgnoreCase) ? PaymentType.DirectWallet
             : text.Contains("platform payment", StringComparison.OrdinalIgnoreCase) ? PaymentType.PlatformPayment
             : PaymentType.Unknown;
+    }
+
+    public static bool TryExtractRewardOffer(string text, out decimal amount, out RewardCurrency currency)
+    {
+        foreach (Match match in RewardOfferRegex().Matches(text))
+        {
+            var contextStart = Math.Max(0, match.Index - 32);
+            var context = text.Substring(contextStart, Math.Min(match.Length + 64, text.Length - contextStart));
+            if (AggregateRewardContextRegex().IsMatch(context) || RewardRangeRegex().IsMatch(context)) continue;
+            if (!decimal.TryParse(match.Groups["amount"].Value.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out amount) || amount <= 0) continue;
+
+            currency = Currency(match.Value);
+            if (currency == RewardCurrency.Unknown && match.Value.Contains('$')) currency = RewardCurrency.Fiat;
+            if (currency != RewardCurrency.Unknown) return true;
+        }
+
+        amount = 0;
+        currency = RewardCurrency.Unknown;
+        return false;
     }
 
     public static bool IsStale(BountyOpportunity opportunity, TimeSpan maximumAge) =>
@@ -224,7 +249,9 @@ public sealed partial class OpportunityAnalyzer
         return text.Substring(start, Math.Min(240, text.Length - start)).ReplaceLineEndings(" ").Trim();
     }
 
-    [GeneratedRegex(@"(?:reward|bounty|pays?|payment)[^\d]{0,24}\$?([\d,]+(?:\.\d+)?)", RegexOptions.IgnoreCase)] private static partial Regex RewardRegex();
+    [GeneratedRegex(@"(?:\b(?:reward|bounty|payout|prize|pays?|payment)\b[^\r\n\d$]{0,32}(?:\$\s*(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?)|(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?)\s*(?:in\s+)?(?<currency>USDC|USDT|SOL|ETH|BTC|USD|dollars?|DAI|USDS|stablecoin|(?:our\s+)?project\s+token|native\s+token)|(?<currency>USDC|USDT|SOL|ETH|BTC|USD|dollars?|DAI|USDS|stablecoin|(?:our\s+)?project\s+token|native\s+token)\s*(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?))|(?:\$\s*(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?)|(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?)\s*(?<currency>USDC|USDT|SOL|ETH|BTC|USD|dollars?|DAI|USDS|stablecoin|(?:our\s+)?project\s+token|native\s+token)|(?<currency>USDC|USDT|SOL|ETH|BTC|USD|dollars?|DAI|USDS|stablecoin|(?:our\s+)?project\s+token|native\s+token)\s*(?<![A-Za-z0-9-])(?<amount>[\d,]+(?:\.\d+)?))\s+(?:reward|bounty|payout|prize)\b)", RegexOptions.IgnoreCase)] private static partial Regex RewardOfferRegex();
+    [GeneratedRegex(@"\b(?:average|total|ceiling|maximum|minimum|example|sample|historical|to date|about|approximately|reported|observed|mirrored|displayed|classifier|literal)\b|\be\.g\.", RegexOptions.IgnoreCase)] private static partial Regex AggregateRewardContextRegex();
+    [GeneratedRegex(@"\$?[\d,]+(?:\.\d+)?\s*(?:-|–|—|to)\s*\$?[\d,]+(?:\.\d+)?", RegexOptions.IgnoreCase)] private static partial Regex RewardRangeRegex();
     [GeneratedRegex(@"\b(?:kyc|identity verification|government[- ]issued id)\s+(?:is\s+)?(?:required|mandatory)|must (?:complete|pass|provide) (?:kyc|identity verification)", RegexOptions.IgnoreCase)] private static partial Regex KycRequiredRegex();
     [GeneratedRegex(@"\bno\s+(?:kyc|identity verification)\s+(?:is\s+)?(?:required|needed|necessary)\b|\bwithout\s+(?:kyc|identity verification)\b|\bkyc[- ]free\b", RegexOptions.IgnoreCase)] private static partial Regex NoKycRegex();
     [GeneratedRegex(@"\b(?:kyc|identity verification)\s+(?:may|might|could)\s+(?:be\s+)?(?:required|requested)", RegexOptions.IgnoreCase)] private static partial Regex KycPossibleRegex();
