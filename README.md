@@ -34,7 +34,7 @@ Projects:
 - `BountyForge.Workers` — isolated periodic discovery and provider-health processing.
 - `BountyForge.Api` — REST endpoints, SignalR, health, dependency wiring.
 - `BountyForge.Tests` — xUnit coverage for safety and analysis behavior.
-- `bountyforge-web` — React 19, TypeScript, Vite, Tailwind CSS, SignalR client.
+- `bountyforge-web` — React 19, TypeScript, Vite, Tailwind CSS, SignalR client (with paginated views, prompt copy actions, and work cancellation).
 
 ## Requirements
 
@@ -85,21 +85,22 @@ SQLite data is stored in the named `bountyforge-data` volume and managed reposit
 
 Set `GITHUB_TOKEN` only in the local `.env` file if a higher GitHub API rate limit is needed. AI-assisted prompts default to the Codex CLI provider, which can reuse a ChatGPT-authenticated Codex subscription and does not require an OpenAI API key. The Docker container keeps its Codex login in the separate `bountyforge-codex-auth` volume. See the user guide for the one-time sign-in command. The API is not published directly to the host; browser traffic goes through Nginx on `BOUNTYFORGE_PORT`.
 
-Build and test:
+Build, lint, and test:
 
 ```bash
 dotnet build BountyForge.slnx
 dotnet test tests/BountyForge.Tests
-cd bountyforge-web && npm run build
+cd bountyforge-web && npm run lint && npm run build
 ```
 
 ## Configuration
 
-Configuration lives in `src/BountyForge.Api/appsettings.json` under `BountyForge`:
+Configuration lives in `src/BountyForge.Api/appsettings.json` under `BountyForge` and `AiPrompt`:
 
-- scan interval and preferred currencies/categories;
-- minimum reward and fit;
-- transparent ranking component weights.
+- scan interval (`ScanIntervalMinutes`, minimum 5 minutes) and `ManagedRepositoriesRoot` (defaults to `.bountyforge/repositories`, or `/data/repositories` in Docker);
+- minimum reward, minimum skill fit, maximum risk, and preferred currencies/categories;
+- transparent ranking component weights;
+- AI prompt settings (`Enabled`, `Provider`: `CodexCli` or `OpenAI`, `Model`, `TimeoutSeconds` clamped to 30–600s, `MaxOutputTokens`).
 
 The seeded skill profile is editable in Settings. New analysis uses the current stored profile. SQLite defaults to `bountyforge.db`; override `ConnectionStrings__BountyForge` to change it.
 
@@ -112,7 +113,9 @@ dotnet user-secrets set "GitHub:Token" "YOUR_TOKEN" --project src/BountyForge.Ap
 
 ## Real provider and manual import
 
-The real ingestion path uses GitHub's documented public Search Issues REST endpoint. It sends a product user-agent, uses the current versioned API header, honors 403/429 rate limiting, retries only safe transient GET failures, and records provider health. It does not scrape pages or bypass access controls.
+The real ingestion path uses GitHub's documented public Search Issues REST endpoint (`is:issue is:open bounty` with `USDC` or `SOL`). It sends a product user-agent, uses the current versioned API header (`2026-03-10`), honors 403/429 rate limiting, retries only safe transient GET failures (`SafeRetryHandler`), and records provider health. It does not scrape pages or bypass access controls.
+
+To avoid false-positive rewards, GitHub discovery only imports issues containing an explicit reward offer (ignoring bare protocol identifiers like `x402` or `EIP-3009`). On each scan, unstarted GitHub listings that no longer meet this rule are removed, while started work items are retained with any inferred reward cleared and re-analyzed.
 
 Manual import accepts a GitHub issue URL (read through the official API) or pasted title/description. For other URLs, paste the description because BountyForge intentionally does not perform unrestricted page scraping. Possible duplicates are rejected for review rather than merged automatically.
 
@@ -171,7 +174,7 @@ dotnet tool run dotnet-ef migrations add Name --project src/BountyForge.Infrastr
 - `POST /api/providers/scan`
 - `POST /api/opportunities/{id}/start`
 - `GET/PATCH /api/work-items`
-- `DELETE /api/work-items/{id}` — cancel unsubmitted work and delete its managed repository clone.
+- `DELETE /api/work-items/{id}` — cancel unsubmitted work and safely delete its managed repository clone (enforces root-directory confinement and symlink checks via `ManagedRepositoryCleaner`; submitted, won, or paid items are retained).
 - `POST /api/work-items/{id}/prompt/regenerate`
 - `PUT /api/work-items/{id}/payment`
 - `GET/PUT /api/settings/skills`
